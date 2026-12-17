@@ -9,6 +9,8 @@ private let kEnabledKey = "enabled"
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var engine = RouterEngine()
+    private let volume = VolumeController()
+    private var flashID = 0
     private var timer: Timer?
     private var status = "停止中"
     private let defaults = UserDefaults.standard
@@ -31,6 +33,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
            let bh = CA.outputDevices().first(where: { $0.name.localizedCaseInsensitiveContains("BlackHole 2ch") }) {
             deviceUID = bh.uid
         }
+        volume.engine = { [weak self] in self?.engine }
+        volume.onKey = { [weak self] text in self?.flash(text) }
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
@@ -75,13 +79,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let old = engine
         let fresh = RouterEngine()
         do {
-            try fresh.start(processIDs: ids, outputUID: dev.uid)
+            try fresh.start(processIDs: ids, outputUID: dev.uid, gain: volume.gain(for: dev.uid))
             engine = fresh
             status = "ルーティング中: \(name) → \(dev.name)"
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { old.stop() }
         } catch {
             old.stop()
             status = "エラー: \(error)"
+        }
+    }
+
+    private func flash(_ text: String) {
+        flashID += 1
+        let id = flashID
+        item.button?.imagePosition = .imageLeading
+        item.button?.title = " " + text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self, self.flashID == id else { return }
+            self.item.button?.title = ""
         }
     }
 
@@ -143,6 +158,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let devItem = NSMenuItem(title: "出力デバイス: \(curName)", action: nil, keyEquivalent: "")
         devItem.submenu = devMenu
         menu.addItem(devItem)
+
+        menu.addItem(.separator())
+        volume.addItems(to: menu)
 
         menu.addItem(.separator())
         let login = NSMenuItem(title: "ログイン時に起動", action: #selector(toggleLogin), keyEquivalent: "")

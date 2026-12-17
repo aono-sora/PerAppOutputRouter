@@ -33,6 +33,7 @@ PerAppOutputRouter attaches to the target app's audio processes (a *Core Audio p
 - The original output is muted while routing, so you don't hear the app twice.
 - Switching app or device is make-before-break: no burst from the old output.
 - Short fade-in on every (re)start to avoid pops.
+- Optional **Volume control** (off by default): follows the system volume, or uses the volume keys when the default output has no volume control.
 - Optional **Launch at login** (off by default).
 - Menu bar icon shows the state: routing / waiting / off.
 
@@ -75,6 +76,15 @@ open PerAppOutputRouter.app
 
 The first line of the menu shows the current state, including errors.
 
+## Volume control
+
+Turn on **音量コントロール** (Volume control) in the menu. The mode is chosen automatically:
+
+- **The default output device has a volume control** (e.g. built-in speakers): the routed audio follows the macOS volume and mute. If the destination is that same device, the device's own volume applies.
+- **The default output device has no volume control** (many USB DACs and audio interfaces): use the volume and mute keys (`⇧⌥` for fine steps) or the slider in the menu. The keys require permission in System Settings → Privacy & Security → Accessibility; the slider does not. If the keys stop working after replacing the app, remove it from that list and add it again.
+
+If the default switches to a device with a higher volume, the current level is kept until you lower the system volume to meet it. Turning the feature off returns to 100% over about 2 seconds.
+
 ## How it works
 
 For the selected app, the app finds its audio processes (the app itself plus related helper processes), creates a Core Audio **process tap** with *muted-when-tapped* behaviour, wraps the tap and the chosen output device in a private **aggregate device** (with drift compensation), and copies the tapped audio to the output in an IO callback. A timer and Core Audio notifications rebuild the route when the process list changes.
@@ -83,7 +93,6 @@ For the selected app, the app finds its audio processes (the app itself plus rel
 
 - Routing is **per app, not per tab**. If you also use the same browser for other audio, it follows the same route.
 - If the target's audio process only appears when it first plays sound, the very first moments after launching the app may still come out of the default device.
-- Virtual devices such as BlackHole have no volume control; adjust volume downstream.
 - Not notarized (see Install).
 - Verified so far: Safari → BlackHole 2ch. Other apps/browsers are untested — reports welcome.
 - Intel builds are produced but untested.
@@ -91,7 +100,7 @@ For the selected app, the app finds its audio processes (the app itself plus rel
 
 ## Privacy
 
-PerAppOutputRouter processes audio locally and does not use the network. A small diagnostic log is written to `~/Library/Logs/PerAppOutputRouter.log` (levels and timing only, no audio).
+PerAppOutputRouter processes audio locally and does not use the network. When Volume control is on and Accessibility is granted, it watches system media-key events, acts only on volume up/down/mute, and passes everything else through without recording it. A small diagnostic log is written to `~/Library/Logs/PerAppOutputRouter.log` (levels and timing only, no audio).
 
 ## Contributing
 

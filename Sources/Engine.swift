@@ -19,10 +19,17 @@ func routerLog(_ msg: String) {
 /// IO スレッドで使う状態（開始直後の無音・フェードイン、診断用ピーク記録）
 final class IOState {
     var played = 0
+    let rate: Double
+    var volume: Float          // 現在のゲイン（IO スレッドが更新）
+    var target: Float          // 目標のゲイン（メインスレッドが更新）
+    var upSeconds: Double = 0.05
     let mute: Int
     let ramp: Int
     var diag: [(tap: Float, other: Float, frames: Int)] = []
-    init(rate: Double) {
+    init(rate: Double, gain: Float) {
+        self.rate = rate
+        volume = gain
+        target = gain
         mute = Int(rate * 0.15)   // 開始直後 150ms は無音（リサンプラ立ち上がりのノイズ除け）
         ramp = Int(rate * 0.25)   // その後 250ms かけてフェードイン
         diag.reserveCapacity(40)
@@ -45,9 +52,15 @@ final class RouterEngine {
     private var tapID = AudioObjectID(kAudioObjectUnknown)
     private var aggID = AudioObjectID(kAudioObjectUnknown)
     private var procID: AudioDeviceIOProcID?
+    private var ioState: IOState?
+
+    func setGain(_ gain: Float, upSeconds: Double) {
+        ioState?.upSeconds = upSeconds
+        ioState?.target = gain
+    }
     private let ioQueue = DispatchQueue(label: "PerAppOutputRouter.io", qos: .userInteractive)
 
-    func start(processIDs: [AudioObjectID], outputUID: String) throws {
+    func start(processIDs: [AudioObjectID], outputUID: String, gain: Float) throws {
         stop()
         do {
             let desc = CATapDescription(stereoMixdownOfProcesses: processIDs)
@@ -88,7 +101,8 @@ final class RouterEngine {
             var rate: Float64 = 48000
             var rsize = UInt32(MemoryLayout<Float64>.size)
             _ = AudioObjectGetPropertyData(aggID, &ra, 0, nil, &rsize, &rate)
-            let state = IOState(rate: rate)
+            let state = IOState(rate: rate, gain: gain)
+            ioState = state
 
             st = AudioDeviceCreateIOProcIDWithBlock(&procID, aggID, ioQueue) { _, inData, _, outData, _ in
                 RouterEngine.route(inData, outData, tapChannels: tapCh, state: state)
@@ -123,6 +137,7 @@ final class RouterEngine {
         procID = nil
         aggID = AudioObjectID(kAudioObjectUnknown)
         tapID = AudioObjectID(kAudioObjectUnknown)
+        ioState = nil
         processIDs = []
         isRunning = false
     }
@@ -170,6 +185,9 @@ final class RouterEngine {
 
         guard frames > 0, dstCh > 0 else { return }
         let base = state.played
+        let g0 = state.volume
+        let g1 = slewedGain(current: g0, target: state.target, frames: frames, rate: state.rate, upSeconds: state.upSeconds)
+        let gStep = (g1 - g0) / Float(frames)
         for c in 0..<dstCh {
             let sc = c < srcCh ? c : (srcCh == 1 ? 0 : -1)
             if sc < 0 { continue }
@@ -195,10 +213,11 @@ final class RouterEngine {
             for f in 0..<frames {
                 var v = s[f * srcStride]
                 if !v.isFinite { v = 0 }
-                v = max(-1, min(1, v)) * state.gain(base + f)
+                v = max(-1, min(1, v)) * state.gain(base + f) * (g0 + gStep * Float(f + 1))
                 d[f * dstStride] = v
             }
         }
+        state.volume = g1
         state.played = base + frames
     }
 }
